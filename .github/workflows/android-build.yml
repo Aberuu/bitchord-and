@@ -1,0 +1,125 @@
+name: Build BitChord Android APK
+
+on:
+  push:
+    branches: [main, master]
+    tags:
+      - 'mobile-v*'
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'APK build variant'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Platform & NDK 27
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+
+      - name: Setup Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install web dependencies & verify frontend
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web --filter @bitchord/app run typecheck
+          pnpm --dir web --filter @bitchord/app run test
+          pnpm --dir web --filter @bitchord/app run build
+
+      - name: Run Rust workspace unit tests
+        run: cargo test --workspace --lib --bins --exclude bitchord-mobile
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Initialize & patch Android Gradle project
+        run: |
+          cargo tauri android init --ci
+          mkdir -p src-tauri/gen/android/app/src/main/res/xml
+          cp scripts/android-network-security-config.xml src-tauri/gen/android/app/src/main/res/xml/network_security_config.xml
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest_path = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          text = manifest_path.read_text(encoding="utf-8")
+          if "android.permission.CAMERA" not in text:
+              text = text.replace(
+                  "<uses-permission",
+                  '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <uses-permission',
+                  1,
+              )
+              if "android.permission.CAMERA" not in text:
+                  text = text.replace(
+                      "<application",
+                      '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application',
+                      1,
+                  )
+          if "android:networkSecurityConfig=" not in text:
+              text = text.replace("<application", '<application android:networkSecurityConfig="@xml/network_security_config"', 1)
+          if "android:usesCleartextTraffic=" not in text:
+              text = text.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+          manifest_path.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Build Android APK
+        run: |
+          MODE="${{ github.event.inputs.build_mode || 'debug' }}"
+          if [ "$MODE" = "release" ]; then
+            cargo tauri android build --apk --target aarch64
+          else
+            cargo tauri android build --debug --apk --target aarch64
+          fi
+
+      - name: Collect APK artifacts & checksums
+        run: |
+          mkdir -p release-assets
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -exec cp {} release-assets/ \;
+          ls -la release-assets
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitchord-android-apk
+          path: release-assets/*

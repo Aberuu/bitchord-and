@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Arbitrary private LAN IPs for Desktop pairing/sync cannot be enumerated with Android domain-config wildcards; external APIs use HTTPS via rustls. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

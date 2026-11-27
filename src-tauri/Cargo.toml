@@ -1,0 +1,49 @@
+[package]
+name = "bitchord-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "BitChord Mobile player for Android (Tauri v2 multi-platform)"
+
+[lib]
+name = "bitchord_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = []
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+core-auth = { path = "../crates/core-auth" }
+core-downloads = { path = "../crates/core-downloads" }
+core-integrations = { path = "../crates/core-integrations" }
+core-lyrics = { path = "../crates/core-lyrics" }
+core-sources = { path = "../crates/core-sources" }
+core-stats = { path = "../crates/core-stats" }
+core-youtube = { path = "../crates/core-youtube" }
+directories.workspace = true
+hex.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tauri = { version = "2", features = ["image-png", "devtools", "unstable"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "2.5"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-process = "2"

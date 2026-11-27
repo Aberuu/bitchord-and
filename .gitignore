@@ -1,0 +1,22 @@
+# Rust / Cargo / Tauri
+target/
+src-tauri/gen/
+**/*.rs.bk
+
+# Node / Web
+**/node_modules/
+**/dist/
+**/.vite/
+
+# Mobile Signing & Local Secrets
+*.keystore
+*.jks
+keystore.properties
+.env
+.env.*
+!.env.example
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
