@@ -457,7 +457,7 @@ checksum = "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0"
 
 [[package]]
 name = "bitchord-mobile"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "core-auth"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "core-downloads"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "anyhow",
  "core-auth",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "core-integrations"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "core-lyrics"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "anyhow",
  "core-auth",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "core-sources"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1128,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "core-stats"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1144,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "core-youtube"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -6032,8 +6032,6 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-barcode-scanner"
 version = "2.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b57ad7e6ed3e8927205dade785400d9829b8208f59cfe24324fcb324f61482b2"
 dependencies = [
  "log",
  "serde",

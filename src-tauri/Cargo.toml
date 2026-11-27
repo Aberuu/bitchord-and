@@ -43,7 +43,7 @@ url.workspace = true
 uuid.workspace = true
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-tauri-plugin-barcode-scanner = "2.5"
+tauri-plugin-barcode-scanner = { path = "../crates/tauri-plugin-barcode-scanner" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-process = "2"

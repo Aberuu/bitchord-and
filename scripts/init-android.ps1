@@ -52,25 +52,5 @@ if (-not $SkipInit -and -not (Test-Path 'src-tauri\gen\android')) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-$resXmlDir = Join-Path $root 'src-tauri\gen\android\app\src\main\res\xml'
-New-Item -ItemType Directory -Force -Path $resXmlDir | Out-Null
-Copy-Item -Force (Join-Path $PSScriptRoot 'android-network-security-config.xml') (Join-Path $resXmlDir 'network_security_config.xml')
-
-$manifestPath = Join-Path $root 'src-tauri\gen\android\app\src\main\AndroidManifest.xml'
-if (-not (Test-Path $manifestPath)) {
-    throw "AndroidManifest.xml not found at $manifestPath"
-}
-
-$manifest = Get-Content $manifestPath -Raw
-if ($manifest -notmatch 'android\.permission\.CAMERA') {
-    $manifest = $manifest -replace '(<manifest\b[^>]*>)', "`$1`r`n    <uses-permission android:name=`"android.permission.CAMERA`" />`r`n    <uses-feature android:name=`"android.hardware.camera`" android:required=`"false`" />"
-}
-if ($manifest -notmatch 'android:networkSecurityConfig=') {
-    $manifest = $manifest -replace '<application\b', '<application android:networkSecurityConfig="@xml/network_security_config"'
-}
-if ($manifest -notmatch 'android:usesCleartextTraffic=') {
-    $manifest = $manifest -replace '<application\b', '<application android:usesCleartextTraffic="true"'
-}
-Set-Content -Path $manifestPath -Value $manifest -NoNewline
-
-Write-Host 'Android project initialized and patched with CAMERA permission + LAN networkSecurityConfig.'
+python (Join-Path $PSScriptRoot 'patch-android-project.py')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

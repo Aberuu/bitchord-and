@@ -80,30 +80,7 @@ jobs:
       - name: Initialize & patch Android Gradle project
         run: |
           cargo tauri android init --ci
-          mkdir -p src-tauri/gen/android/app/src/main/res/xml
-          cp scripts/android-network-security-config.xml src-tauri/gen/android/app/src/main/res/xml/network_security_config.xml
-          python3 - <<'PY'
-          from pathlib import Path
-          manifest_path = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
-          text = manifest_path.read_text(encoding="utf-8")
-          if "android.permission.CAMERA" not in text:
-              text = text.replace(
-                  "<uses-permission",
-                  '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <uses-permission',
-                  1,
-              )
-              if "android.permission.CAMERA" not in text:
-                  text = text.replace(
-                      "<application",
-                      '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application',
-                      1,
-                  )
-          if "android:networkSecurityConfig=" not in text:
-              text = text.replace("<application", '<application android:networkSecurityConfig="@xml/network_security_config"', 1)
-          if "android:usesCleartextTraffic=" not in text:
-              text = text.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
-          manifest_path.write_text(text, encoding="utf-8")
-          PY
+          python3 scripts/patch-android-project.py
 
       - name: Determine APK build mode
         run: |

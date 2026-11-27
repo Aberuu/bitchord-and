@@ -10,6 +10,7 @@ import {
   Camera,
   CheckCircle2,
   Clock,
+  Image as ImageIcon,
   KeyRound,
   MonitorSmartphone,
   QrCode,
@@ -32,10 +33,46 @@ import { ytAuthQueryKey, useYtAuth } from '@/extension/useYtAuth';
 import { queryClient } from '@/lib/queryClient';
 import { savePartySettings } from '@/party/listenTogether';
 import { useUi } from '@/state/ui';
+import { decodeQrFromImageFile } from './decodeQrImage';
 
 type PairTab = 'scan' | 'manual';
 
 const PREVIEW_HASH = '#preview-mobile-pair';
+
+export function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim();
+  }
+  if (typeof err === 'string' && err.trim()) {
+    return err.trim();
+  }
+  if (err && typeof err === 'object') {
+    const record = err as Record<string, unknown>;
+    for (const key of ['message', 'errorMessage', 'error', 'reason']) {
+      const value = record[key];
+      if (typeof value === 'string' && value.trim()) {
+        return value.trim();
+      }
+      if (value && typeof value === 'object') {
+        const nested = extractErrorMessage(value, '');
+        if (nested) return nested;
+      }
+    }
+    try {
+      const serialized = JSON.stringify(err);
+      if (serialized && serialized !== '{}' && serialized !== '[]') {
+        return serialized;
+      }
+    } catch {
+      // Ignore circular or unserializable error objects.
+    }
+  }
+  return fallback;
+}
+
+function isCancelledMessage(message: string): boolean {
+  return message.trim().toLowerCase().includes('cancel');
+}
 
 export interface MobilePairDesktopModalProps {
   forceOpen?: boolean;
@@ -155,8 +192,11 @@ function MobilePairDesktopModalContent({
 
   const [tab, setTab] = useState<PairTab>('scan');
   const [keepSignedIn, setKeepSignedIn] = useState(true);
+  const [startingScan, setStartingScan] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [decodingPhoto, setDecodingPhoto] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
+  const [cameraError, setCameraError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -175,6 +215,8 @@ function MobilePairDesktopModalContent({
   } | null>(null);
 
   const closeRef = useRef<HTMLButtonElement>(null);
+  const scanLockRef = useRef(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const trimmedManual = manualInput.trim();
   const needsPin = trimmedManual.startsWith('BC1P-');
 
@@ -190,6 +232,8 @@ function MobilePairDesktopModalContent({
 
   const stopCameraScanner = useCallback(async () => {
     delete document.documentElement.dataset.scannerActive;
+    scanLockRef.current = false;
+    setStartingScan(false);
     setScanning(false);
     try {
       await cancelBarcodeScan();
@@ -201,6 +245,10 @@ function MobilePairDesktopModalContent({
   useEffect(() => {
     return () => {
       delete document.documentElement.dataset.scannerActive;
+      if (scanLockRef.current) {
+        scanLockRef.current = false;
+        void cancelBarcodeScan().catch(() => {});
+      }
     };
   }, []);
 
@@ -258,9 +306,10 @@ function MobilePairDesktopModalContent({
       });
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not complete pairing. Check that both devices share the same Wi-Fi.',
+        extractErrorMessage(
+          err,
+          'Could not complete pairing. Check that both devices share the same Wi-Fi.',
+        ),
       );
     } finally {
       setSubmitting(false);
@@ -268,25 +317,38 @@ function MobilePairDesktopModalContent({
   };
 
   const handleStartScan = async () => {
+    if (scanLockRef.current || submitting || decodingPhoto) return;
     setError(null);
     setPermissionDenied(false);
+    setCameraError(false);
     if (previewMode || !runtime) {
       setTab('manual');
       setError('Camera QR scanning requires the installed BitChord Android or iOS app. Paste a pairing link or 1-Key token below.');
       return;
     }
 
+    scanLockRef.current = true;
+    setStartingScan(true);
+    let scannerOpened = false;
     try {
       let perm = await checkCameraPermissions();
-      if (perm !== 'granted') {
+      const requestedDialog = perm !== 'granted';
+      if (requestedDialog) {
         perm = await requestCameraPermissions();
       }
       if (perm !== 'granted') {
         setPermissionDenied(true);
+        setCameraError(true);
         setError('Camera permission is required to scan the Desktop QR code.');
         return;
       }
 
+      // Let MainActivity finish resuming from the Android permission dialog before binding CameraX.
+      if (requestedDialog) {
+        await new Promise((r) => window.setTimeout(r, 120));
+      }
+
+      scannerOpened = true;
       document.documentElement.dataset.scannerActive = 'true';
       setScanning(true);
       const scanned = await scanBarcode({
@@ -296,6 +358,8 @@ function MobilePairDesktopModalContent({
       });
       delete document.documentElement.dataset.scannerActive;
       setScanning(false);
+      scannerOpened = false;
+      scanLockRef.current = false;
 
       if (scanned?.content) {
         await redeemPayload(scanned.content, null);
@@ -303,10 +367,36 @@ function MobilePairDesktopModalContent({
     } catch (err) {
       delete document.documentElement.dataset.scannerActive;
       setScanning(false);
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.toLowerCase().includes('cancel')) {
-        setError(msg || 'Unable to scan QR code.');
+      const msg = extractErrorMessage(err, 'Unable to open camera QR scanner.');
+      if (!isCancelledMessage(msg)) {
+        if (scannerOpened) {
+          void cancelBarcodeScan().catch(() => {});
+        }
+        setCameraError(true);
+        setError(msg);
       }
+    } finally {
+      scanLockRef.current = false;
+      setStartingScan(false);
+    }
+  };
+
+  const handlePhotoSelected = async (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.currentTarget.files?.[0];
+    ev.currentTarget.value = '';
+    if (!file) return;
+
+    setError(null);
+    setPermissionDenied(false);
+    setCameraError(false);
+    setDecodingPhoto(true);
+    try {
+      const qrText = await decodeQrFromImageFile(file);
+      await redeemPayload(qrText, null);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Could not read a QR code from this image.'));
+    } finally {
+      setDecodingPhoto(false);
     }
   };
 
@@ -338,7 +428,7 @@ function MobilePairDesktopModalContent({
       }
       setOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save sign-in preference.');
+      setError(extractErrorMessage(err, 'Failed to save sign-in preference.'));
     }
   };
 
@@ -394,7 +484,7 @@ function MobilePairDesktopModalContent({
         style={{ backdropFilter: 'saturate(200%) blur(26px)' }}
         onClick={(ev) => ev.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-(--labelDivider) px-5 pt-4 pb-3.5">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-(--labelDivider) px-5 pt-4 pb-3.5">
           <div className="min-w-0">
             <h2 id="mobile-pair-title" className="type-[700_18px/22px] text-primary">
               Sign in with BitChord Desktop
@@ -415,7 +505,7 @@ function MobilePairDesktopModalContent({
           </button>
         </div>
 
-        <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
           {successInfo ? (
             <div
               role="status"
@@ -566,14 +656,28 @@ function MobilePairDesktopModalContent({
                       Open BitChord Desktop, choose Settings &gt; Pair Mobile Device, then scan the QR code.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleStartScan()}
-                    className="inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-pill bg-key-bg px-5 text-[15px] font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-key"
-                  >
-                    <Camera size={18} aria-hidden="true" />
-                    <span>Scan Desktop QR</span>
-                  </button>
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={startingScan || decodingPhoto}
+                      aria-busy={startingScan}
+                      onClick={() => void handleStartScan()}
+                      className="inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-pill bg-key-bg px-5 text-[15px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-key"
+                    >
+                      <Camera size={18} aria-hidden="true" />
+                      <span>{startingScan ? 'Opening Camera...' : 'Scan Desktop QR'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={startingScan || decodingPhoto}
+                      aria-busy={decodingPhoto}
+                      onClick={() => photoInputRef.current?.click()}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-pill border border-(--labelDivider) bg-page px-4 text-[13px] font-semibold text-primary transition-colors hover:bg-quaternary disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-key"
+                    >
+                      <ImageIcon size={16} aria-hidden="true" />
+                      <span>{decodingPhoto ? 'Reading QR Image...' : 'Scan Photo / Screenshot'}</span>
+                    </button>
+                  </div>
                   <div className="flex items-center justify-center gap-1.5 type-caption-1 text-secondary">
                     <Wifi size={13} aria-hidden="true" />
                     <span>Encrypted locally with the QR key</span>
@@ -638,26 +742,47 @@ function MobilePairDesktopModalContent({
                 </form>
               )}
 
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                aria-label="Choose QR code image"
+                className="sr-only"
+                onChange={(ev) => void handlePhotoSelected(ev)}
+              />
+
               {error && (
                 <div role="alert" className="space-y-2 rounded-[12px] border border-red/30 bg-red/10 p-3">
                   <p className="type-footnote text-red">{error}</p>
-                  {permissionDenied && (
+                  {(permissionDenied || cameraError) && (
                     <div className="flex flex-wrap gap-2">
+                      {permissionDenied && (
+                        <button
+                          type="button"
+                          onClick={() => void openAppSettings()}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-pill border border-(--labelDivider) bg-page px-3.5 text-[12px] font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-key"
+                        >
+                          <Settings2 size={14} aria-hidden="true" />
+                          <span>Open App Settings</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void openAppSettings()}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-pill border border-(--labelDivider) bg-page px-3.5 text-[12px] font-semibold text-primary"
+                        disabled={decodingPhoto}
+                        onClick={() => photoInputRef.current?.click()}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-pill border border-(--labelDivider) bg-page px-3.5 text-[12px] font-semibold text-primary disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-key"
                       >
-                        <Settings2 size={14} aria-hidden="true" />
-                        <span>Open App Settings</span>
+                        <ImageIcon size={14} aria-hidden="true" />
+                        <span>Scan Photo / Screenshot</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => {
                           setTab('manual');
                           setPermissionDenied(false);
+                          setCameraError(false);
                         }}
-                        className="inline-flex min-h-[44px] items-center rounded-pill bg-quaternary px-3.5 text-[12px] font-semibold text-primary"
+                        className="inline-flex min-h-[44px] items-center rounded-pill bg-quaternary px-3.5 text-[12px] font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-key"
                       >
                         Enter Manually
                       </button>
@@ -670,7 +795,7 @@ function MobilePairDesktopModalContent({
         </div>
 
         {!successInfo && (
-          <div className="grid grid-cols-1 border-t border-(--labelDivider) sm:grid-cols-2">
+          <div className="grid shrink-0 grid-cols-1 border-t border-(--labelDivider) sm:grid-cols-2">
             <button
               type="button"
               disabled={submitting}

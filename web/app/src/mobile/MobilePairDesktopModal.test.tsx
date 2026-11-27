@@ -7,9 +7,14 @@ import type { RedeemPairingResult } from '@/desktop/tauriBridge';
 import { queryClient } from '@/lib/queryClient';
 import { partySettings } from '@/party/listenTogether';
 import { useUi } from '@/state/ui';
-import { MobilePairDesktopModal } from './MobilePairDesktopModal';
+import { extractErrorMessage, MobilePairDesktopModal } from './MobilePairDesktopModal';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const decodeQrFromImageFileMock = vi.fn<(file: File) => Promise<string>>();
+vi.mock('./decodeQrImage', () => ({
+  decodeQrFromImageFile: (file: File) => decodeQrFromImageFileMock(file),
+}));
 
 const checkPermissionsMock = vi.fn(async () => 'prompt');
 const requestPermissionsMock = vi.fn(async () => 'granted');
@@ -69,9 +74,9 @@ vi.mock('@/desktop/tauriBridge', async (importOriginal) => {
   };
 });
 
-async function flushUi() {
+async function flushUi(ms = 25) {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, ms));
   });
 }
 
@@ -134,6 +139,9 @@ describe('MobilePairDesktopModal', () => {
     });
     cancelMock.mockReset().mockResolvedValue(undefined);
     openAppSettingsMock.mockReset().mockResolvedValue(undefined);
+    decodeQrFromImageFileMock.mockReset().mockResolvedValue(
+      'bitchord://pair?v=1&h=192.168.1.42&p=47821&id=offer-photo&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=7K49MP',
+    );
     pairingRedeemQrMock.mockReset().mockResolvedValue(makeRedeemSuccess());
     skipSignInPromptMock.mockReset();
   });
@@ -180,7 +188,7 @@ describe('MobilePairDesktopModal', () => {
     await act(async () => {
       scanBtn!.click();
     });
-    await flushUi();
+    await flushUi(180);
 
     expect(checkPermissionsMock).toHaveBeenCalledTimes(1);
     expect(requestPermissionsMock).toHaveBeenCalledTimes(1);
@@ -207,7 +215,7 @@ describe('MobilePairDesktopModal', () => {
     await act(async () => {
       scanBtn!.click();
     });
-    await flushUi();
+    await flushUi(180);
 
     const alert = host.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain('Camera permission is required');
@@ -293,5 +301,85 @@ describe('MobilePairDesktopModal', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(useUi.getState().quickSignInOpen).toBe(false);
+  });
+
+  it('extracts readable messages from Tauri object rejections instead of [object Object] and handles cancel silently', async () => {
+    expect(extractErrorMessage({ message: 'Camera unavailable' }, 'Fallback')).toBe('Camera unavailable');
+    expect(extractErrorMessage({ error: { reason: 'Native failure' } }, 'Fallback')).toBe('Native failure');
+    expect(extractErrorMessage({}, 'Fallback')).toBe('Fallback');
+
+    checkPermissionsMock.mockResolvedValue('granted');
+    scanMock.mockRejectedValueOnce({
+      message: 'Something went wrong configuring the BarcodeScanner',
+      code: 'SCANNER_ERROR',
+    });
+    await renderModal();
+
+    const scanBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Scan Desktop QR'),
+    );
+    await act(async () => {
+      scanBtn!.click();
+    });
+    await flushUi();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Something went wrong configuring the BarcodeScanner');
+    expect(alert?.textContent).not.toContain('[object Object]');
+    expect(host.textContent).toContain('Scan Photo / Screenshot');
+    expect(host.textContent).toContain('Enter Manually');
+
+    scanMock.mockRejectedValueOnce({ message: 'cancelled' });
+    await act(async () => {
+      scanBtn!.click();
+    });
+    await flushUi();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('prevents concurrent scan calls on double-tap and supports offline photo QR fallback', async () => {
+    checkPermissionsMock.mockResolvedValue('granted');
+    let resolveScan!: (val: { content: string; format: string; bounds: Record<string, unknown> }) => void;
+    scanMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveScan = resolve;
+        }),
+    );
+
+    await renderModal();
+    const scanBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Scan Desktop QR'),
+    )!;
+
+    await act(async () => {
+      scanBtn.click();
+      scanBtn.click();
+    });
+    await flushUi();
+    expect(scanMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveScan({ content: '', format: 'QR_CODE', bounds: {} });
+    });
+    await flushUi();
+
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"][aria-label="Choose QR code image"]');
+    expect(fileInput).toBeTruthy();
+    const photoFile = new File(['qr'], 'desktop-qr.png', { type: 'image/png' });
+    Object.defineProperty(fileInput!, 'files', { value: [photoFile], configurable: true });
+    await act(async () => {
+      fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushUi();
+
+    expect(decodeQrFromImageFileMock).toHaveBeenCalledWith(photoFile);
+    expect(pairingRedeemQrMock).toHaveBeenCalledWith(
+      'bitchord://pair?v=1&h=192.168.1.42&p=47821&id=offer-photo&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=7K49MP',
+      null,
+      null,
+      true,
+    );
+    expect(host.textContent).toContain('Signed in as Abel');
   });
 });
