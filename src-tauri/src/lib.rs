@@ -245,6 +245,9 @@ pub fn run() {
             commands::smb_disconnect,
             commands::smb_list_tracks,
             commands::audio_play_remote_source,
+            commands::updater_get_prefs,
+            commands::updater_set_prefs,
+            commands::check_for_updates,
             commands::exit_app,
         ])
         .run(tauri::generate_context!())

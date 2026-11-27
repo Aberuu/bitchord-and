@@ -12,6 +12,45 @@ pub const MAX_MAJOR_PATCH_LAG: u32 = 3;
 pub const DEFAULT_GITHUB_RELEASES_URL: &str =
     "https://api.github.com/repos/Aberuu/bitchord-dsk/releases?per_page=30";
 pub const DEFAULT_RELEASE_PAGE_URL: &str = "https://github.com/Aberuu/bitchord-dsk/releases";
+pub const MOBILE_GITHUB_RELEASES_URL: &str =
+    "https://api.github.com/repos/Aberuu/bitchord-and/releases?per_page=30";
+pub const MOBILE_RELEASE_PAGE_URL: &str = "https://github.com/Aberuu/bitchord-and/releases";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateTargetPlatform {
+    WindowsDesktop,
+    AndroidMobile,
+}
+
+impl UpdateTargetPlatform {
+    fn releases_feed_url(self) -> &'static str {
+        match self {
+            Self::WindowsDesktop => DEFAULT_GITHUB_RELEASES_URL,
+            Self::AndroidMobile => MOBILE_GITHUB_RELEASES_URL,
+        }
+    }
+
+    fn release_page_url(self) -> &'static str {
+        match self {
+            Self::WindowsDesktop => DEFAULT_RELEASE_PAGE_URL,
+            Self::AndroidMobile => MOBILE_RELEASE_PAGE_URL,
+        }
+    }
+
+    fn empty_releases_note(self) -> &'static str {
+        match self {
+            Self::WindowsDesktop => "No published GitHub releases yet for Aberuu/bitchord-dsk.",
+            Self::AndroidMobile => "No published GitHub releases yet for Aberuu/bitchord-and.",
+        }
+    }
+
+    fn up_to_date_note(self) -> &'static str {
+        match self {
+            Self::WindowsDesktop => "BitChord Desktop is up to date.",
+            Self::AndroidMobile => "BitChord Mobile is up to date.",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemVer {
@@ -347,6 +386,36 @@ pub fn select_windows_installer(assets: &[ReleaseAssetItem]) -> Option<&ReleaseA
     select_windows_installer_for_mode(assets, has_uninstaller_sibling())
 }
 
+pub fn select_android_apk(assets: &[ReleaseAssetItem]) -> Option<&ReleaseAssetItem> {
+    let mut ranked: Vec<(i32, &ReleaseAssetItem)> = assets
+        .iter()
+        .filter_map(|asset| {
+            let lower = asset.name.to_ascii_lowercase();
+            if lower.ends_with(".sig") || lower.ends_with(".sha256") || lower.ends_with(".txt") {
+                return None;
+            }
+            if !lower.ends_with(".apk") {
+                return None;
+            }
+            let is_debug = lower.contains("-debug") || lower.contains("debug.apk");
+            let is_arm64 = lower.contains("arm64") || lower.contains("aarch64");
+            let is_universal = lower.contains("universal");
+            let score = if is_debug {
+                20
+            } else if is_arm64 {
+                100
+            } else if is_universal {
+                90
+            } else {
+                80
+            };
+            Some((score, asset))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+    ranked.first().map(|(_, asset)| *asset)
+}
+
 pub fn select_windows_installer_for_mode(
     assets: &[ReleaseAssetItem],
     installed_mode: bool,
@@ -457,6 +526,21 @@ pub fn evaluate_releases(
     releases: &[ReleaseItem],
     downloaded_dir: Option<&Path>,
 ) -> UpdateCheckResult {
+    evaluate_releases_for_target(
+        current_version,
+        releases,
+        downloaded_dir,
+        UpdateTargetPlatform::WindowsDesktop,
+    )
+}
+
+pub fn evaluate_releases_for_target(
+    current_version: &str,
+    releases: &[ReleaseItem],
+    downloaded_dir: Option<&Path>,
+    target: UpdateTargetPlatform,
+) -> UpdateCheckResult {
+    let default_release_page = target.release_page_url();
     let Some(current_ver) = parse_semver(current_version) else {
         return UpdateCheckResult {
             status: "error".into(),
@@ -465,7 +549,7 @@ pub fn evaluate_releases(
             major_patch_lag: 0,
             max_major_patch_lag: MAX_MAJOR_PATCH_LAG,
             mandatory: false,
-            release_url: Some(DEFAULT_RELEASE_PAGE_URL.into()),
+            release_url: Some(default_release_page.into()),
             installer_url: None,
             installer_sha256: None,
             installer_file_name: None,
@@ -491,7 +575,7 @@ pub fn evaluate_releases(
             major_patch_lag: 0,
             max_major_patch_lag: MAX_MAJOR_PATCH_LAG,
             mandatory: false,
-            release_url: Some(DEFAULT_RELEASE_PAGE_URL.into()),
+            release_url: Some(default_release_page.into()),
             installer_url: None,
             installer_sha256: None,
             installer_file_name: None,
@@ -511,12 +595,12 @@ pub fn evaluate_releases(
             release_url: latest_rel
                 .html_url
                 .clone()
-                .or_else(|| Some(DEFAULT_RELEASE_PAGE_URL.into())),
+                .or_else(|| Some(default_release_page.into())),
             installer_url: None,
             installer_sha256: None,
             installer_file_name: None,
             downloaded_path: None,
-            notes: Some("BitChord Desktop is up to date.".into()),
+            notes: Some(target.up_to_date_note().into()),
         };
     }
 
@@ -543,7 +627,10 @@ pub fn evaluate_releases(
     };
 
     let mandatory = major_patch_lag > MAX_MAJOR_PATCH_LAG;
-    let installer = select_windows_installer(&latest_rel.assets);
+    let installer = match target {
+        UpdateTargetPlatform::WindowsDesktop => select_windows_installer(&latest_rel.assets),
+        UpdateTargetPlatform::AndroidMobile => select_android_apk(&latest_rel.assets),
+    };
     let installer_file_name = installer.map(|a| sanitize_installer_name(&a.name));
     let installer_url = installer.map(|a| a.download_url.clone());
     let installer_sha256 = installer.and_then(|a| a.sha256.clone());
@@ -581,7 +668,7 @@ pub fn evaluate_releases(
         release_url: latest_rel
             .html_url
             .clone()
-            .or_else(|| Some(DEFAULT_RELEASE_PAGE_URL.into())),
+            .or_else(|| Some(default_release_page.into())),
         installer_url,
         installer_sha256,
         installer_file_name,
@@ -595,10 +682,26 @@ pub async fn fetch_releases_and_evaluate(
     current_version: &str,
     feed_url: Option<&str>,
 ) -> UpdateCheckResult {
+    fetch_releases_and_evaluate_for_target(
+        http,
+        current_version,
+        feed_url,
+        UpdateTargetPlatform::WindowsDesktop,
+    )
+    .await
+}
+
+pub async fn fetch_releases_and_evaluate_for_target(
+    http: &reqwest::Client,
+    current_version: &str,
+    feed_url: Option<&str>,
+    target: UpdateTargetPlatform,
+) -> UpdateCheckResult {
+    let default_release_page = target.release_page_url();
     let target_url = feed_url
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_GITHUB_RELEASES_URL);
+        .unwrap_or_else(|| target.releases_feed_url());
 
     let resp = match http
         .get(target_url)
@@ -616,7 +719,7 @@ pub async fn fetch_releases_and_evaluate(
                 major_patch_lag: 0,
                 max_major_patch_lag: MAX_MAJOR_PATCH_LAG,
                 mandatory: false,
-                release_url: Some(DEFAULT_RELEASE_PAGE_URL.into()),
+                release_url: Some(default_release_page.into()),
                 installer_url: None,
                 installer_sha256: None,
                 installer_file_name: None,
@@ -629,7 +732,7 @@ pub async fn fetch_releases_and_evaluate(
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
         let detail = if code == 404 {
-            "No published GitHub releases yet for Aberuu/bitchord-dsk.".to_string()
+            target.empty_releases_note().to_string()
         } else {
             format!("Update feed returned HTTP {code}.")
         };
@@ -640,7 +743,7 @@ pub async fn fetch_releases_and_evaluate(
             major_patch_lag: 0,
             max_major_patch_lag: MAX_MAJOR_PATCH_LAG,
             mandatory: false,
-            release_url: Some(DEFAULT_RELEASE_PAGE_URL.into()),
+            release_url: Some(default_release_page.into()),
             installer_url: None,
             installer_sha256: None,
             installer_file_name: None,
@@ -659,7 +762,7 @@ pub async fn fetch_releases_and_evaluate(
                 major_patch_lag: 0,
                 max_major_patch_lag: MAX_MAJOR_PATCH_LAG,
                 mandatory: false,
-                release_url: Some(DEFAULT_RELEASE_PAGE_URL.into()),
+                release_url: Some(default_release_page.into()),
                 installer_url: None,
                 installer_sha256: None,
                 installer_file_name: None,
@@ -679,7 +782,7 @@ pub async fn fetch_releases_and_evaluate(
                 major_patch_lag: 0,
                 max_major_patch_lag: MAX_MAJOR_PATCH_LAG,
                 mandatory: false,
-                release_url: Some(DEFAULT_RELEASE_PAGE_URL.into()),
+                release_url: Some(default_release_page.into()),
                 installer_url: None,
                 installer_sha256: None,
                 installer_file_name: None,
@@ -690,7 +793,7 @@ pub async fn fetch_releases_and_evaluate(
     };
 
     // Hydrate SHA-256 from sibling .sha256 or SHA256SUMS asset when not provided inline.
-    let initial = evaluate_releases(current_version, &releases, None);
+    let initial = evaluate_releases_for_target(current_version, &releases, None, target);
     if initial.installer_sha256.is_none() {
         if let (Some(latest_tag), Some(file_name)) =
             (initial.latest_version.as_deref(), initial.installer_file_name.as_deref())
@@ -726,8 +829,15 @@ pub async fn fetch_releases_and_evaluate(
         }
     }
 
-    let dir = updates_dir();
-    evaluate_releases(current_version, &releases, Some(&dir))
+    match target {
+        UpdateTargetPlatform::WindowsDesktop => {
+            let dir = updates_dir();
+            evaluate_releases_for_target(current_version, &releases, Some(&dir), target)
+        }
+        UpdateTargetPlatform::AndroidMobile => {
+            evaluate_releases_for_target(current_version, &releases, None, target)
+        }
+    }
 }
 
 pub async fn download_installer<F>(
@@ -1308,6 +1418,77 @@ mod tests {
         assert!(build_apply_script_ps1().contains("if ($installSucceeded"));
         assert!(build_apply_script_ps1().contains("Normalize-WinPath"));
         assert!(!build_apply_script_ps1().contains("Join-Path"));
+    }
+
+    #[test]
+    fn selects_android_arm64_release_apk_over_debug_and_checksums() {
+        let assets = vec![
+            ReleaseAssetItem {
+                name: "SHA256SUMS.txt".into(),
+                download_url: "https://example.invalid/SHA256SUMS.txt".into(),
+                sha256: None,
+            },
+            ReleaseAssetItem {
+                name: "BitChord-v1.5.2-android-arm64-debug.apk".into(),
+                download_url: "https://example.invalid/debug.apk".into(),
+                sha256: None,
+            },
+            ReleaseAssetItem {
+                name: "BitChord-v1.5.2-android-universal.apk".into(),
+                download_url: "https://example.invalid/universal.apk".into(),
+                sha256: None,
+            },
+            ReleaseAssetItem {
+                name: "BitChord-v1.5.2-android-arm64.apk".into(),
+                download_url: "https://example.invalid/arm64.apk".into(),
+                sha256: Some("dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".into()),
+            },
+        ];
+
+        let chosen = select_android_apk(&assets).expect("pick release arm64 apk");
+        assert_eq!(chosen.name, "BitChord-v1.5.2-android-arm64.apk");
+    }
+
+    #[test]
+    fn evaluates_mobile_releases_with_apk_asset_and_up_to_date_message() {
+        let rel = ReleaseItem {
+            tag_name: "v1.5.2".into(),
+            draft: false,
+            prerelease: false,
+            html_url: Some("https://github.com/Aberuu/bitchord-and/releases/tag/v1.5.2".into()),
+            body: Some("### Mobile Fixes".into()),
+            assets: vec![ReleaseAssetItem {
+                name: "BitChord-v1.5.2-android-arm64.apk".into(),
+                download_url: "https://github.com/Aberuu/bitchord-and/releases/download/v1.5.2/BitChord-v1.5.2-android-arm64.apk".into(),
+                sha256: Some("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".into()),
+            }],
+        };
+
+        let available = evaluate_releases_for_target(
+            "1.5.1",
+            std::slice::from_ref(&rel),
+            None,
+            UpdateTargetPlatform::AndroidMobile,
+        );
+        assert_eq!(available.status, "available");
+        assert_eq!(available.latest_version.as_deref(), Some("1.5.2"));
+        assert_eq!(
+            available.installer_file_name.as_deref(),
+            Some("BitChord-v1.5.2-android-arm64.apk")
+        );
+        assert_eq!(
+            available.release_url.as_deref(),
+            Some("https://github.com/Aberuu/bitchord-and/releases/tag/v1.5.2")
+        );
+
+        let current = evaluate_releases_for_target(
+            "1.5.2",
+            std::slice::from_ref(&rel),
+            None,
+            UpdateTargetPlatform::AndroidMobile,
+        );
+        assert_eq!(current.status, "up_to_date");
+        assert_eq!(current.notes.as_deref(), Some("BitChord Mobile is up to date."));
     }
 
     #[test]

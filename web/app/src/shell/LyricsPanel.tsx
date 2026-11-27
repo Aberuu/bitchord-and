@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { useCanvas } from '@/data/spotify/canvas';
 import { getBridge } from '@/extension/bridge';
 import { Menu, MenuHeader, MenuItem, MenuSeparator } from '@/components/Menu';
+import { isMobileAppBuild, isTauriMobile } from '@/desktop/tauriBridge';
 import { LyricClock } from '@/lyrics/clock';
 import { onUngrantedChange, ungrantedOrigins } from '@/lyrics/http';
 import type { SourceState } from '@/lyrics/repository';
@@ -17,12 +18,19 @@ import { LyricsSettings } from './LyricsSettings';
 type AmLyricsElement = HTMLElement & {
   currentTime: number;
   ttml?: string;
+  downloadFormat?: 'auto' | 'lrc' | 'ttml' | 'plain';
   interpolate: boolean;
   autoScroll: boolean;
   highlightColor: string;
   fontFamily?: string;
   updateComplete?: Promise<unknown>;
 };
+
+// Hide am-lyrics' non-functional mobile format switcher (Auto/LRC/TTML/Plain) and download button.
+const HIDE_MOBILE_DOWNLOAD_CONTROLS =
+  isMobileAppBuild || isTauriMobile()
+    ? '.download-controls { display: none !important; } .lyrics-header { justify-content: flex-end; }'
+    : '@media (max-width: 767px) { .download-controls { display: none !important; } .lyrics-header { justify-content: flex-end; } }';
 
 /**
  * am-lyrics' own footer offers to fetch from its own providers; ours decide
@@ -107,6 +115,7 @@ function LyricsView({ ttml, full }: { ttml: string; full: boolean }) {
   useEffect(() => {
     const el = document.createElement('am-lyrics') as AmLyricsElement;
     el.ttml = ttml;
+    el.downloadFormat = 'auto';
     el.interpolate = true;
     el.autoScroll = true;
     el.highlightColor = '#ffffff';
@@ -125,7 +134,7 @@ function LyricsView({ ttml, full }: { ttml: string; full: boolean }) {
       const root = el.shadowRoot;
       if (!root) return;
       const sheet = new CSSStyleSheet();
-      sheet.replaceSync(HIDE_FOOTER + FAR_LINES + FULL_SIZE);
+      sheet.replaceSync(HIDE_FOOTER + FAR_LINES + FULL_SIZE + HIDE_MOBILE_DOWNLOAD_CONTROLS);
       root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
       // The full-screen column fades its top edge, but am-lyrics' toolbar
       // (romanize, translate, download) sits at the top of the same scroller
@@ -441,7 +450,7 @@ export function LyricsPanel({
               title="Switch lyrics provider"
               aria-haspopup="menu"
               onClick={(e) => setProviderAnchor(e.currentTarget)}
-              className="pointer-events-auto grid size-10 place-items-center rounded-full border border-white/14 bg-white/14 text-white backdrop-blur-md transition-colors hover:bg-white/24 active:scale-95"
+              className="pointer-events-auto grid size-11 place-items-center rounded-full border border-white/14 bg-white/12 text-white backdrop-blur-md transition-colors hover:bg-white/24 focus-visible:outline-2 focus-visible:outline-white/80 active:scale-95"
             >
               <Globe size={18} strokeWidth={1.9} aria-hidden="true" />
             </button>
@@ -450,7 +459,7 @@ export function LyricsPanel({
               aria-label="Lyric settings and translation"
               title="Lyric settings and translation"
               onClick={() => setSettingsOpen(true)}
-              className="pointer-events-auto grid size-10 place-items-center rounded-full border border-white/14 bg-white/14 text-white backdrop-blur-md transition-colors hover:bg-white/24 active:scale-95"
+              className="pointer-events-auto grid size-11 place-items-center rounded-full border border-white/14 bg-white/12 text-white backdrop-blur-md transition-colors hover:bg-white/24 focus-visible:outline-2 focus-visible:outline-white/80 active:scale-95"
             >
               <Languages size={18} strokeWidth={1.9} aria-hidden="true" />
             </button>

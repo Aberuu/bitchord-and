@@ -80,6 +80,7 @@ jobs:
       - name: Initialize & patch Android Gradle project
         run: |
           cargo tauri android init --ci
+          cargo tauri icon src-tauri/icons/icon.png
           python3 scripts/patch-android-project.py
 
       - name: Determine APK build mode

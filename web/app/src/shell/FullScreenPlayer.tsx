@@ -22,6 +22,7 @@ import { albumHref } from '@/components/music/links';
 import { MotionArtwork } from '@/components/music/MotionArtwork';
 import { VideoSurface } from '@/components/music/VideoSurface';
 import { useTrackMotion } from '@/data/apple/motionArt';
+import { isTauriMobile } from '@/desktop/tauriBridge';
 import { useAudioPipeline } from '@/desktop/useAudioPipeline';
 import { useBitPerfectUi } from '@/desktop/useBitPerfectUi';
 import { useCastSession, useCastSupport } from '@/desktop/useCastSupport';
@@ -48,13 +49,20 @@ function useBrowserFullScreen(): boolean {
   );
 }
 
+function isCompactMobileViewport(): boolean {
+  if (isTauriMobile()) return true;
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(max-width: 767px)').matches
+    : false;
+}
+
 function Scrubber() {
   const { bar, elapsed, remaining, mixLabel, dragging, handlers } = useScrubber();
   return (
     <div className="group/scrub mt-3" data-dragging={dragging || undefined}>
-      <div className="group/hit flex h-4 cursor-pointer touch-none items-center" {...handlers}>
+      <div className="group/hit -my-1.5 flex h-8 cursor-pointer touch-none items-center" {...handlers}>
         <div
-          className="relative h-1.5 flex-1 overflow-hidden rounded-[999px] bg-white/22 transition-[height] duration-120 ease-in group-hover/hit:h-2 group-data-dragging/scrub:h-2"
+          className="relative h-[5px] flex-1 overflow-hidden rounded-[999px] bg-white/22 transition-[height] duration-120 ease-in group-hover/hit:h-2 group-data-dragging/scrub:h-2"
           aria-hidden="true"
         >
           <MixWindowHighlight />
@@ -64,7 +72,7 @@ function Scrubber() {
           />
         </div>
       </div>
-      <div className="relative mt-1 flex justify-between type-[500_11px/14px] tabular-nums text-white/60">
+      <div className="relative mt-0.5 flex justify-between type-[500_11px/14px] tabular-nums text-white/60">
         <span ref={elapsed} />
         <span ref={mixLabel} className="pointer-events-none absolute inset-x-0 text-center text-white/80 opacity-0" aria-hidden="true">
           Mixing
@@ -76,9 +84,9 @@ function Scrubber() {
 }
 
 const transportButton =
-  'grid place-items-center rounded-full transition-[background-color,scale] duration-100 ease-in enabled:hover:bg-white/14 enabled:active:scale-90 disabled:opacity-40';
-const toggle = `${transportButton} size-9 text-white/55 aria-pressed:text-white`;
-const skip = `${transportButton} size-12 text-white`;
+  'grid flex-none place-items-center rounded-full transition-[background-color,scale] duration-100 ease-in enabled:hover:bg-white/14 focus-visible:outline-2 focus-visible:outline-white/80 enabled:active:scale-90 disabled:opacity-40';
+const toggle = `${transportButton} size-11 text-white/55 aria-pressed:text-white`;
+const skip = `${transportButton} size-13 text-white`;
 
 function Transport() {
   const hasTrack = usePlayer((s) => s.nowPlaying !== null);
@@ -89,15 +97,15 @@ function Transport() {
   const { togglePlay, next, previous, toggleShuffle, cycleRepeat } = usePlayer.getState();
 
   return (
-    <div className="mx-auto mt-2.5 flex h-13 w-[min(100%,320px)] items-center justify-between">
+    <div className="mx-auto mt-3 flex h-16 w-[min(100%,340px)] items-center justify-between max-md:mt-4">
       <button className={toggle} aria-label="Shuffle" aria-pressed={shuffle} onClick={toggleShuffle}>
-        <ShuffleIcon size={28} />
+        <ShuffleIcon size={24} />
       </button>
       <button className={skip} disabled={!hasTrack} aria-label="Previous" onClick={previous}>
         <BackwardIcon size={40} />
       </button>
-      <button className={`${transportButton} size-14 text-white`} disabled={!hasTrack} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
-        {playing ? <PauseIcon size={48} /> : <PlayIcon size={48} />}
+      <button className={`${transportButton} size-16 text-white`} disabled={!hasTrack} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+        {playing ? <PauseIcon size={50} /> : <PlayIcon size={50} />}
       </button>
       <button className={skip} disabled={!hasTrack || !hasNext} aria-label="Next" onClick={next}>
         <ForwardIcon size={40} />
@@ -108,7 +116,7 @@ function Transport() {
         aria-pressed={repeat !== 'off'}
         onClick={cycleRepeat}
       >
-        {repeat === 'one' ? <RepeatOneIcon size={28} /> : <RepeatIcon size={28} />}
+        {repeat === 'one' ? <RepeatOneIcon size={24} /> : <RepeatIcon size={24} />}
       </button>
     </div>
   );
@@ -124,7 +132,7 @@ function HorizontalVolumeBar() {
 
   return (
     <div
-      className={`mt-3 flex items-center gap-2.5 ${lockVolume ? 'opacity-40' : ''}`}
+      className={`mt-2 flex items-center gap-2 ${lockVolume ? 'opacity-40' : ''}`}
       aria-disabled={lockVolume || undefined}
       title={lockVolume ? 'Volume is bypassed in Bit-Perfect (WASAPI Exclusive) mode' : undefined}
     >
@@ -135,25 +143,30 @@ function HorizontalVolumeBar() {
           if (!lockVolume) toggleMute();
         }}
         aria-label={lockVolume ? 'Volume bypassed in Bit-Perfect mode' : muted ? 'Unmute' : 'Mute'}
-        className="grid size-6 flex-none place-items-center text-white/60 transition-colors hover:text-white disabled:cursor-not-allowed disabled:hover:text-white/60"
+        className="grid size-11 flex-none place-items-center rounded-full text-white/55 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-white/80 disabled:cursor-not-allowed disabled:hover:text-white/55"
       >
         <Volume1 size={16} aria-hidden="true" />
       </button>
-      <input
-        type="range"
-        min={0}
-        max={1}
-        step={0.01}
-        value={displayLevel}
-        disabled={lockVolume}
-        aria-label={lockVolume ? 'Volume bypassed in Bit-Perfect mode' : 'Volume'}
-        onChange={(e) => {
-          if (!lockVolume) setVolume(Number(e.currentTarget.value));
-        }}
-        className={`h-1.5 flex-1 appearance-none rounded-full bg-white/22 accent-white ${
-          lockVolume ? 'cursor-not-allowed' : 'cursor-pointer'
-        }`}
-      />
+      <div className="relative flex h-11 flex-1 items-center">
+        <div className="relative h-1.5 w-full overflow-hidden rounded-[999px] bg-white/22" aria-hidden="true">
+          <div className="h-full rounded-[999px] bg-white/85" style={{ width: `${displayLevel * 100}%` }} />
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          value={displayLevel}
+          disabled={lockVolume}
+          aria-label={lockVolume ? 'Volume bypassed in Bit-Perfect mode' : 'Volume'}
+          onChange={(e) => {
+            if (!lockVolume) setVolume(Number(e.currentTarget.value));
+          }}
+          className={`absolute inset-0 h-full w-full opacity-0 ${
+            lockVolume ? 'cursor-not-allowed' : 'cursor-pointer'
+          }`}
+        />
+      </div>
       <button
         type="button"
         disabled={lockVolume}
@@ -161,7 +174,7 @@ function HorizontalVolumeBar() {
           if (!lockVolume) setVolume(1);
         }}
         aria-label="Max volume"
-        className="grid size-6 flex-none place-items-center text-white/60 transition-colors hover:text-white disabled:cursor-not-allowed disabled:hover:text-white/60"
+        className="grid size-11 flex-none place-items-center rounded-full text-white/55 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-white/80 disabled:cursor-not-allowed disabled:hover:text-white/55"
       >
         <Volume2 size={16} aria-hidden="true" />
       </button>
@@ -205,17 +218,49 @@ export function FullScreenPlayer({
   const castSession = useCastSession();
   const video = useHasVideo(nowPlaying?.videoId);
 
-  const [panel, setPanel] = useState<'lyrics' | 'queue' | null>(() =>
-    nowPlaying && useVideo.getState().videoId === nowPlaying.videoId ? null : 'lyrics',
-  );
+  const [panel, setPanel] = useState<'lyrics' | 'queue' | null>(() => {
+    if (nowPlaying && useVideo.getState().videoId === nowPlaying.videoId) return null;
+    return isCompactMobileViewport() ? null : 'lyrics';
+  });
   const picked = useRef(false);
   const [idle, setIdle] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const browserFullScreen = useBrowserFullScreen();
   const rootRef = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const mobileClose = useRef<HTMLButtonElement>(null);
   const enteredBrowserFullScreen = useRef(false);
   const exitNotified = useRef(false);
+  const dragStartY = useRef<number | null>(null);
+  const ignoreHandleClick = useRef(false);
+  const [dragY, setDragY] = useState(0);
+
+  const startPullDismiss = (e: React.PointerEvent) => {
+    if (exiting || e.button !== 0) return;
+    dragStartY.current = e.clientY;
+    ignoreHandleClick.current = false;
+  };
+  const movePullDismiss = (e: React.PointerEvent) => {
+    if (dragStartY.current === null) return;
+    const dy = Math.max(0, e.clientY - dragStartY.current);
+    if (dy > 12) ignoreHandleClick.current = true;
+    if (dy > 4) setDragY(dy);
+  };
+  const finishPullDismiss = () => {
+    if (dragStartY.current === null) return;
+    dragStartY.current = null;
+    if (dragY >= 80) {
+      setDragY(0);
+      setFullScreen(false);
+      return;
+    }
+    setDragY(0);
+  };
+  const cancelPullDismiss = () => {
+    dragStartY.current = null;
+    ignoreHandleClick.current = false;
+    setDragY(0);
+  };
 
   const notifyExited = useCallback(() => {
     if (exitNotified.current) return;
@@ -248,7 +293,11 @@ export function FullScreenPlayer({
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    close.current?.focus({ preventScroll: true });
+    if (isCompactMobileViewport()) {
+      rootRef.current?.focus({ preventScroll: true });
+    } else {
+      close.current?.focus({ preventScroll: true });
+    }
     return () => {
       if (enteredBrowserFullScreen.current && document.fullscreenElement) void document.exitFullscreen();
       opener?.focus({ preventScroll: true });
@@ -294,12 +343,14 @@ export function FullScreenPlayer({
   const column = showLyrics || showQueue;
   const theater = video && !column;
   const hidden = theater && playing && idle && !fullScreenSearchOpen ? ' pointer-events-none opacity-0' : '';
-  const corner = `${chrome} transition-[background-color,color,opacity] duration-300${hidden}`;
+  const corner = `${chrome} max-md:hidden transition-[background-color,color,opacity] duration-300${hidden}`;
+  const showDesktopChrome = !isTauriMobile();
 
   return (
     <div
       ref={rootRef}
-      className={`fixed inset-0 z-[calc(var(--z-contextual-menus)-2)] isolate flex flex-col overflow-hidden text-primary [--art:min(32vw,calc(100dvh-390px),520px)] max-md:[--art:min(82vw,calc(100dvh-410px),360px)] ${
+      tabIndex={-1}
+      className={`fixed inset-0 z-[calc(var(--z-contextual-menus)-2)] isolate flex flex-col overflow-hidden text-primary outline-none [--art:min(32vw,calc(100dvh-390px),520px)] max-md:[--art:min(82vw,calc(100dvh-445px),340px)] ${
         exiting
           ? 'pointer-events-none animate-exit motion-reduce:[animation-name:fade-out]'
           : 'animate-enter motion-reduce:[animation-name:fade-in]'
@@ -316,7 +367,10 @@ export function FullScreenPlayer({
       onPointerMove={wake}
       onPointerDown={wake}
       onKeyDown={wake}
-      style={theater && playing && idle ? { cursor: 'none' } : undefined}
+      style={{
+        ...(theater && playing && idle ? { cursor: 'none' } : {}),
+        ...(dragY > 0 ? { transform: `translateY(${dragY}px)` } : {}),
+      }}
     >
       <MeshBackdrop artworkUrl={nowPlaying.artworkUrl} playing={playing} />
       <div
@@ -336,32 +390,56 @@ export function FullScreenPlayer({
         />
       )}
 
-      {/* Top handle + Playing from caption matching Screenshot 5 */}
-      <div className={`relative z-1 flex flex-none flex-col items-center pt-3.5 pb-1 transition-opacity duration-300${hidden}`}>
-        <div className="h-1 w-9 rounded-full bg-white/30" aria-hidden="true" />
-        {playingFrom && (
-          <p className="mt-1.5 max-w-[min(60vw,calc(100vw-220px))] truncate type-caption-1 text-white/75">
-            Playing from {playingFrom}
-          </p>
-        )}
+      {/* Top grab handle + Playing from caption; swipe down or tap handle to dismiss on mobile */}
+      <div
+        className={`relative z-1 flex flex-none touch-pan-x flex-col items-center pt-[calc(10px+var(--safe-top))] pb-1 transition-opacity duration-300${hidden}`}
+        onPointerDown={startPullDismiss}
+        onPointerMove={movePullDismiss}
+        onPointerUp={finishPullDismiss}
+        onPointerCancel={cancelPullDismiss}
+      >
+        <button
+          ref={mobileClose}
+          type="button"
+          aria-label="Close Now Playing"
+          onClick={() => {
+            if (ignoreHandleClick.current) {
+              ignoreHandleClick.current = false;
+              return;
+            }
+            setFullScreen(false);
+          }}
+          className="flex min-h-[44px] min-w-[140px] flex-col items-center justify-center gap-1.5 rounded-[999px] px-4 py-1 text-center transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-white/80"
+        >
+          <span className="h-1 w-9 rounded-[999px] bg-white/35" aria-hidden="true" />
+          {playingFrom && (
+            <span className="max-w-[min(76vw,320px)] truncate type-caption-1 text-white/75">
+              Playing from {playingFrom}
+            </span>
+          )}
+        </button>
       </div>
 
-      <button ref={close} className={`${corner} top-3.5 left-5`} aria-label="Close" onClick={() => setFullScreen(false)}>
-        <X size={20} />
-      </button>
-      <button
-        type="button"
-        className={`${corner} top-3.5 left-16`}
-        aria-label="Search music"
-        title="Search (Ctrl+K)"
-        onClick={() => setFullScreenSearchOpen(true)}
-      >
-        <Search size={18} />
-      </button>
-      {video && (
-        <VideoQuality className={`absolute top-[18px] z-1${hidden}${document.fullscreenEnabled ? ' right-16' : ' right-5'}`} />
+      {showDesktopChrome && (
+        <>
+          <button ref={close} className={`${corner} top-3.5 left-5`} aria-label="Close" onClick={() => setFullScreen(false)}>
+            <X size={20} />
+          </button>
+          <button
+            type="button"
+            className={`${corner} top-3.5 left-16`}
+            aria-label="Search music"
+            title="Search (Ctrl+K)"
+            onClick={() => setFullScreenSearchOpen(true)}
+          >
+            <Search size={18} />
+          </button>
+        </>
       )}
-      {document.fullscreenEnabled && (
+      {video && (
+        <VideoQuality className={`absolute top-[18px] z-1${hidden}${document.fullscreenEnabled && showDesktopChrome ? ' right-16' : ' right-5'}`} />
+      )}
+      {showDesktopChrome && document.fullscreenEnabled && (
         <button
           className={`${corner} top-3.5 right-5`}
           aria-label={browserFullScreen ? 'Exit full screen' : 'Enter full screen'}
@@ -411,10 +489,10 @@ export function FullScreenPlayer({
         className={
           theater
             ? `relative z-1 flex min-h-0 flex-1 items-end justify-center px-6 pb-3 transition-opacity duration-300${hidden}`
-            : `grid min-h-0 flex-1 items-center justify-center gap-x-[clamp(44px,6vw,120px)] px-[clamp(24px,8vw,120px)] py-4 max-md:px-6 ${
+            : `grid min-h-0 flex-1 items-center justify-center gap-x-[clamp(44px,6vw,120px)] px-[clamp(24px,8vw,120px)] py-4 max-md:px-5 max-md:py-2 ${
                 column
                   ? 'grid-cols-[var(--art)_minmax(0,40vw)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)_auto] max-md:items-stretch max-md:gap-y-2'
-                  : 'grid-cols-[var(--art)]'
+                  : 'grid-cols-[var(--art)] max-md:grid-cols-[minmax(0,1fr)]'
               }`
         }
         data-lyrics={column || undefined}
@@ -439,18 +517,20 @@ export function FullScreenPlayer({
               </div>
               <span className="truncate type-callout text-white/65">{artist}</span>
             </div>
-            <FavoriteButton
-              videoId={nowPlaying.videoId}
-              className="grid size-9 flex-none place-items-center rounded-full bg-white/14 text-white hover:bg-white/22"
-              size={17}
-            />
-            {track && (
-              <TrackMenu
-                track={track}
-                className="grid size-9 flex-none place-items-center rounded-full bg-white/14 text-white hover:bg-white/22"
-                placement="below-end"
+            <div className="flex items-center gap-2">
+              <FavoriteButton
+                videoId={nowPlaying.videoId}
+                className="grid size-11 flex-none place-items-center rounded-full bg-white/14 text-white hover:bg-white/22 focus-visible:outline-2 focus-visible:outline-white/80"
+                size={18}
               />
-            )}
+              {track && (
+                <TrackMenu
+                  track={track}
+                  className="grid size-11 flex-none place-items-center rounded-full bg-white/14 text-white hover:bg-white/22 focus-visible:outline-2 focus-visible:outline-white/80"
+                  placement="below-end"
+                />
+              )}
+            </div>
           </div>
         )}
 
@@ -458,13 +538,17 @@ export function FullScreenPlayer({
           className={
             theater
               ? 'flex w-[min(720px,100%)] min-w-0 flex-col'
-              : `flex w-(--art) min-w-0 flex-col${column ? ' max-md:order-3 max-md:w-full' : ''}`
+              : `flex w-(--art) min-w-0 flex-col${column ? ' max-md:order-3 max-md:w-full' : ' max-md:mx-auto max-md:w-full max-md:max-w-[360px]'}`
           }
           aria-label="Player"
         >
           <div
+            onPointerDown={startPullDismiss}
+            onPointerMove={movePullDismiss}
+            onPointerUp={finishPullDismiss}
+            onPointerCancel={cancelPullDismiss}
             className={`relative w-(--art) rounded-[16px] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none${
-              video ? ' aspect-video overflow-hidden bg-black' : ' aspect-square'
+              video ? ' aspect-video overflow-hidden bg-black' : ' aspect-square max-md:mx-auto'
             }${playing ? '' : ' scale-94'}${column ? ' max-md:hidden' : ''}${theater ? ' hidden' : ''}`}
           >
             {nowPlaying.artworkUrl ? (
@@ -534,18 +618,20 @@ export function FullScreenPlayer({
               </span>
               <NerdStats />
             </div>
-            <FavoriteButton
-              videoId={nowPlaying.videoId}
-              className="grid size-9 flex-none place-items-center rounded-full bg-white/14 text-white hover:bg-white/24"
-              size={18}
-            />
-            {track && (
-              <TrackMenu
-                track={track}
-                className="grid size-9 flex-none place-items-center rounded-full bg-white/14 text-white hover:bg-white/24"
-                placement="above-end"
+            <div className="flex items-center gap-2">
+              <FavoriteButton
+                videoId={nowPlaying.videoId}
+                className="grid size-11 flex-none place-items-center rounded-full bg-white/14 text-white hover:bg-white/24 focus-visible:outline-2 focus-visible:outline-white/80"
+                size={18}
               />
-            )}
+              {track && (
+                <TrackMenu
+                  track={track}
+                  className="grid size-11 flex-none place-items-center rounded-full bg-white/14 text-white hover:bg-white/24 focus-visible:outline-2 focus-visible:outline-white/80"
+                  placement="above-end"
+                />
+              )}
+            </div>
           </div>
 
           <Scrubber />
@@ -568,29 +654,29 @@ export function FullScreenPlayer({
         )}
       </div>
 
-      {/* Bottom toolbar: Lyrics, hardware-gated Cast to TV (Image 1), Up Next + active audio output pill */}
-      <footer className={`relative z-1 flex flex-none flex-col items-center gap-1 pt-1 pb-4 transition-opacity duration-300${hidden}`}>
+      {/* Bottom toolbar: Lyrics, hardware-gated Cast to TV, Up Next + active audio output label */}
+      <footer className={`relative z-1 flex flex-none flex-col items-center gap-1 pt-1 pb-[calc(14px+var(--safe-bottom))] transition-opacity duration-300${hidden}`}>
         <div
-          className={`flex w-[min(320px,82vw)] items-center px-4 ${
+          className={`flex w-[min(320px,84vw)] items-center px-4 ${
             castSupport.supported ? 'justify-between' : 'justify-around'
           }`}
         >
           <button
             type="button"
-            className={`grid size-10 place-items-center rounded-[11px] transition-colors ${
+            className={`grid size-11 place-items-center rounded-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-white/80 ${
               showLyrics ? 'bg-white/22 text-white' : 'text-white/70 hover:bg-white/12 hover:text-white'
             }`}
             aria-label="Lyrics"
             aria-pressed={showLyrics}
             onClick={() => togglePanel('lyrics')}
           >
-            {showLyrics ? <LyricsActiveIcon size={19} /> : <LyricsIcon size={19} />}
+            {showLyrics ? <LyricsActiveIcon size={20} /> : <LyricsIcon size={20} />}
           </button>
 
           {castSupport.supported && (
             <button
               type="button"
-              className={`grid size-10 place-items-center rounded-[11px] transition-colors ${
+              className={`grid size-11 place-items-center rounded-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-white/80 ${
                 castSession.connected
                   ? 'bg-white/22 text-white'
                   : 'text-white/70 hover:bg-white/12 hover:text-white'
@@ -608,20 +694,20 @@ export function FullScreenPlayer({
               }
               onClick={() => setCastModalOpen(true)}
             >
-              <Cast size={19} strokeWidth={2} aria-hidden="true" />
+              <Cast size={20} strokeWidth={2} aria-hidden="true" />
             </button>
           )}
 
           <button
             type="button"
-            className={`grid size-10 place-items-center rounded-[11px] transition-colors ${
+            className={`grid size-11 place-items-center rounded-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-white/80 ${
               showQueue ? 'bg-white/22 text-white' : 'text-white/70 hover:bg-white/12 hover:text-white'
             }`}
             aria-label="Up Next"
             aria-pressed={showQueue}
             onClick={() => togglePanel('queue')}
           >
-            <UpNextIcon size={19} />
+            <UpNextIcon size={20} />
           </button>
         </div>
 
@@ -630,7 +716,7 @@ export function FullScreenPlayer({
           onClick={() => setAudioOutputOpen(true)}
           aria-label="Audio output"
           title="Audio output & Signal Path"
-          className="rounded-pill px-3 py-0.5 type-caption-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+          className="inline-flex min-h-[36px] items-center justify-center rounded-pill px-4 py-1 type-caption-1 text-white/55 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-white/80 max-md:min-h-[44px]"
         >
           {castSession.connected && castSession.device
             ? `Casting to ${castSession.device.name}`

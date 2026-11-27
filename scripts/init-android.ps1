@@ -52,5 +52,8 @@ if (-not $SkipInit -and -not (Test-Path 'src-tauri\gen\android')) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+cargo tauri icon src-tauri\icons\icon.png
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 python (Join-Path $PSScriptRoot 'patch-android-project.py')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

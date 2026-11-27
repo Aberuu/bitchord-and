@@ -285,4 +285,43 @@ describe('FullScreenPlayer exit animation and Ctrl+K search', () => {
     expect(useUi.getState().audioOutputOpen).toBe(true);
     expect(useUi.getState().castModalOpen).toBe(false);
   });
+
+  it('defaults to clean Artwork view on mobile, hides desktop X/Search chrome on max-md, and closes via top handle', () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query.includes('max-width: 767px'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+
+    try {
+      renderFs(false);
+      // Mobile opens straight into Artwork view (no Lyrics panel until toggled).
+      expect(host.querySelector('section[aria-label="Lyrics"]')).toBeNull();
+
+      const closeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+      const searchBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Search music"]')!;
+      expect(closeBtn.className).toContain('max-md:hidden');
+      expect(searchBtn.className).toContain('max-md:hidden');
+
+      const lyricsBtn = host.querySelector<HTMLButtonElement>('footer button[aria-label="Lyrics"]')!;
+      act(() => {
+        lyricsBtn.click();
+      });
+      expect(host.querySelector('section[aria-label="Lyrics"]')).toBeTruthy();
+
+      const handleBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Close Now Playing"]')!;
+      act(() => {
+        handleBtn.click();
+      });
+      expect(useUi.getState().fullScreen).toBe(false);
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
 });

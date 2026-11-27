@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopApi, type UpdateCheckResult } from '@/desktop/tauriBridge';
+import * as watermarkModule from '@/desktop/watermark';
 import { useUi } from '@/state/ui';
 import { UpdateBannerAndGate } from './UpdateBannerAndGate';
 
@@ -175,5 +176,50 @@ describe('UpdateBannerAndGate (Software Update frosted dialog)', () => {
     expect(host.textContent).toContain('v1.1.1');
     expect(host.textContent).toContain('v1.2.1');
     expect(host.textContent).toContain('Updater');
+  });
+
+  it('shows Download APK on mobile and opens the APK or Releases URL via openExternalUrl', async () => {
+    const dlSpy = vi.spyOn(desktopApi, 'downloadUpdate');
+    const openSpy = vi.spyOn(watermarkModule, 'openExternalUrl').mockResolvedValue();
+
+    act(() => {
+      root.render(
+        <UpdateBannerAndGate
+          initialResult={makeUpdate({
+            currentVersion: '1.5.1',
+            latestVersion: '1.5.2',
+            majorPatchLag: 0,
+            releaseUrl: 'https://github.com/Aberuu/bitchord-and/releases/tag/v1.5.2',
+            installerUrl:
+              'https://github.com/Aberuu/bitchord-and/releases/download/v1.5.2/BitChord-v1.5.2-android-arm64.apk',
+            installerFileName: 'BitChord-v1.5.2-android-arm64.apk',
+            notes: '### BitChord Mobile v1.5.2\n- **Logo**: Adaptive Android launcher icon.',
+          })}
+        />,
+      );
+    });
+
+    const apkBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Download APK'),
+    )!;
+    expect(apkBtn).toBeTruthy();
+
+    await act(async () => {
+      apkBtn.click();
+    });
+    expect(dlSpy).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://github.com/Aberuu/bitchord-and/releases/download/v1.5.2/BitChord-v1.5.2-android-arm64.apk',
+    );
+
+    const releasesBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Open Releases Page'),
+    )!;
+    await act(async () => {
+      releasesBtn.click();
+    });
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://github.com/Aberuu/bitchord-and/releases/tag/v1.5.2',
+    );
   });
 });

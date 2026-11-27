@@ -6,11 +6,12 @@ use core_auth::{
 };
 use core_downloads::{DownloadRequest, DownloadedTrack, LocalTrack};
 use core_integrations::{
-    check_desktop_health, parse_pairing_qr, redeem_desktop_pairing, CastDevice, CastLoadRequest,
-    CastSessionState, CastSupportStatus, DesktopHealthSnapshot, DiscordNowPlaying,
+    check_desktop_health, parse_pairing_qr, redeem_desktop_pairing, updater, CastDevice,
+    CastLoadRequest, CastSessionState, CastSupportStatus, DesktopHealthSnapshot, DiscordNowPlaying,
     DiscordPresenceOptions, LastFmTokenAuth, MobileSyncStatus, ParsedPairingQr,
     ScrobbleConfigUpdate, ScrobbleState, ScrobbleTrack,
 };
+use updater::{UpdateCheckResult, UpdateTargetPlatform, UpdaterPrefsPayload};
 use core_lyrics::HttpRequestParams;
 use core_sources::{
     AddonHealthStatus, AddonProbeResult, RemoteTrackItem, ResolvedSourceStream,
@@ -1474,4 +1475,62 @@ pub async fn smb_list_tracks(state: State<'_, AppState>) -> Result<Vec<RemoteTra
         }
     }
     Ok(items)
+}
+
+#[tauri::command]
+pub fn updater_get_prefs(state: State<'_, AppState>) -> UpdaterPrefsPayload {
+    UpdaterPrefsPayload::from(&*state.prefs.lock())
+}
+
+#[tauri::command]
+pub fn updater_set_prefs(
+    auto_check_updates: Option<bool>,
+    auto_download_updates: Option<bool>,
+    update_feed_url: Option<String>,
+    skipped_version: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<UpdaterPrefsPayload, String> {
+    let snapshot = {
+        let mut prefs = state.prefs.lock();
+        if let Some(v) = auto_check_updates {
+            prefs.auto_check_updates = v;
+        }
+        if let Some(v) = auto_download_updates {
+            prefs.auto_download_updates = v;
+        }
+        if let Some(feed) = update_feed_url {
+            let trimmed = feed.trim();
+            prefs.update_feed_url = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        if let Some(ver) = skipped_version {
+            let trimmed = ver.trim();
+            prefs.skipped_version = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        prefs.clone()
+    };
+    snapshot
+        .save_to(&state.prefs_path)
+        .map_err(|e| format!("Failed to save updater preferences: {e}"))?;
+    Ok(UpdaterPrefsPayload::from(&snapshot))
+}
+
+#[tauri::command]
+pub async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let feed_url = state.prefs.lock().update_feed_url.clone();
+    Ok(updater::fetch_releases_and_evaluate_for_target(
+        &state.http,
+        &current,
+        feed_url.as_deref(),
+        UpdateTargetPlatform::AndroidMobile,
+    )
+    .await)
 }

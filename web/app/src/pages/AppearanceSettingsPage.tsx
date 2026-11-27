@@ -6,6 +6,7 @@ import { Select } from '@/components/Select';
 import { SubpageHeader } from '@/components/SubpageHeader';
 import { desktopApi, isDesktopShell, isTauriDesktop } from '@/desktop/tauriBridge';
 import { publishUpdateResult } from '@/desktop/UpdateBannerAndGate';
+import { openExternalUrl } from '@/desktop/watermark';
 import { usePlayer } from '@/state/player';
 import { useUi, type ThemePreference } from '@/state/ui';
 import { Toggle } from './IntegrationSettings';
@@ -25,7 +26,7 @@ export default function AppearanceSettingsPage() {
   const updaterPrefs = useQuery({
     queryKey: ['desktop', 'updater-prefs'],
     queryFn: () => desktopApi.updaterGetPrefs(),
-    enabled: desktop && desktopShell,
+    enabled: desktop,
   });
 
   const [feedDraft, setFeedDraft] = useState('');
@@ -113,7 +114,7 @@ export default function AppearanceSettingsPage() {
 
         {desktopShell && (
           <>
-            <h2 className={settingsUi.sectionHeader}>Desktop Window &amp; Updates</h2>
+            <h2 className={settingsUi.sectionHeader}>Desktop Window</h2>
             <section className={settingsUi.group}>
               <Toggle
                 label="Minimize to System Tray on Close"
@@ -121,22 +122,32 @@ export default function AppearanceSettingsPage() {
                 checked={minimizeToTray}
                 onChange={setMinimizeToTray}
               />
+            </section>
+          </>
+        )}
+
+        {desktop && (
+          <>
+            <h2 className={settingsUi.sectionHeader}>App Updates</h2>
+            <section className={settingsUi.group}>
               <Toggle
                 label="Automatic Update Checks"
                 detail="Check for new patches on startup. Installations more than 3 major patches behind must update."
                 checked={updaterPrefs.data?.autoCheckUpdates ?? true}
                 onChange={(checked) => saveUpdaterPrefs.mutate({ autoCheckUpdates: checked })}
               />
-              <Toggle
-                label="Auto-Download Background Patches"
-                detail="Download verified installers quietly when 1 to 3 major patches behind."
-                checked={updaterPrefs.data?.autoDownloadUpdates ?? true}
-                onChange={(checked) => saveUpdaterPrefs.mutate({ autoDownloadUpdates: checked })}
-              />
-              <div className={settingsUi.row}>
+              {desktopShell && (
+                <Toggle
+                  label="Auto-Download Background Patches"
+                  detail="Download verified installers quietly when 1 to 3 major patches behind."
+                  checked={updaterPrefs.data?.autoDownloadUpdates ?? true}
+                  onChange={(checked) => saveUpdaterPrefs.mutate({ autoDownloadUpdates: checked })}
+                />
+              )}
+              <div className={`${settingsUi.row} max-sm:flex-wrap max-sm:gap-3`}>
                 <span className={settingsUi.rowText}>
                   <span className="flex flex-wrap items-center gap-2">
-                    <span>App Updates</span>
+                    <span>Latest Release</span>
                     {checkData && (
                       <span
                         className={`rounded-[6px] px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.04em] uppercase ${
@@ -156,13 +167,38 @@ export default function AppearanceSettingsPage() {
                         ? `v${checkData.currentVersion} -> v${checkData.latestVersion}${
                             checkData.mandatory ? ' (Mandatory update required)' : ''
                           }`
-                        : (checkData?.notes ?? 'Check Aberuu/bitchord-dsk releases for desktop fixes.')}
+                        : (checkData?.notes ??
+                            (desktopShell
+                              ? 'Check Aberuu/bitchord-dsk releases for desktop fixes.'
+                              : 'Check Aberuu/bitchord-and releases for Android patches.'))}
                   </span>
                 </span>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
                   {checkData &&
                     checkData.status !== 'up_to_date' &&
-                    (activeDownloadedPath ? (
+                    (!desktopShell ? (
+                      checkData.installerUrl ? (
+                        <button
+                          type="button"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-pill bg-key px-3.5 py-1.5 type-callout-emphasized text-white transition-opacity hover:opacity-90"
+                          onClick={() => void openExternalUrl(checkData.installerUrl!)}
+                        >
+                          <Download size={14} aria-hidden="true" />
+                          Download APK
+                        </button>
+                      ) : checkData.releaseUrl ? (
+                        <button
+                          type="button"
+                          className={`${settingsUi.inlineButton} min-h-[44px]`}
+                          onClick={() => void openExternalUrl(checkData.releaseUrl!)}
+                        >
+                          <span className="inline-flex items-center gap-1">
+                            <ExternalLink size={13} aria-hidden="true" />
+                            Release
+                          </span>
+                        </button>
+                      ) : null
+                    ) : activeDownloadedPath ? (
                       <button
                         type="button"
                         className="rounded-pill bg-key px-3 py-1 type-callout-emphasized text-white transition-opacity hover:opacity-90 disabled:opacity-50"
@@ -196,11 +232,11 @@ export default function AppearanceSettingsPage() {
                     ) : null)}
                   <button
                     type="button"
-                    className={settingsUi.inlineButton}
+                    className={`${settingsUi.inlineButton} max-sm:min-h-[44px]`}
                     disabled={updateCheck.isPending}
                     onClick={() => updateCheck.mutate()}
                   >
-                    <span className="inline-flex items-center gap-1">
+                    <span className="inline-flex items-center gap-1.5">
                       <RefreshCw
                         size={12}
                         className={updateCheck.isPending ? 'animate-spin' : undefined}
@@ -212,7 +248,7 @@ export default function AppearanceSettingsPage() {
                 </div>
               </div>
               <form
-                className={settingsUi.row}
+                className={`${settingsUi.row} max-sm:flex-wrap max-sm:gap-3`}
                 onSubmit={(e) => {
                   e.preventDefault();
                   saveUpdaterPrefs.mutate({ updateFeedUrl: feedDraft.trim() });
@@ -224,19 +260,19 @@ export default function AppearanceSettingsPage() {
                     Optional JSON mirror or local test manifest. Leave blank for GitHub Releases.
                   </span>
                 </span>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-2 max-sm:w-full">
                   <input
                     type="url"
                     value={feedDraft}
                     onChange={(e) => setFeedDraft(e.currentTarget.value)}
                     placeholder="Default (GitHub)"
                     aria-label="Custom update feed URL"
-                    className={settingsUi.input}
+                    className={`${settingsUi.input} max-sm:min-h-[44px] max-sm:flex-1`}
                   />
                   <button
                     type="submit"
                     disabled={saveUpdaterPrefs.isPending}
-                    className={settingsUi.inlineButton}
+                    className={`${settingsUi.inlineButton} max-sm:min-h-[44px]`}
                   >
                     Save
                   </button>

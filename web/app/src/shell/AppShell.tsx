@@ -13,6 +13,7 @@ import { startPartySync } from '@/party/partySync';
 import { useDiscordPresence } from '@/playback/discordPresence';
 import { startHistoryReporting } from '@/playback/historyReporting';
 import { startLivePresence } from '@/playback/livePresence';
+import { usePlayer } from '@/state/player';
 import { useSources } from '@/state/sources';
 import { useUi } from '@/state/ui';
 import { AudioOutputModal } from './AudioOutputModal';
@@ -39,6 +40,9 @@ const desktopShell = isDesktopShell();
 const FullScreenPlayer = lazy(() => import('./FullScreenPlayer').then((m) => ({ default: m.FullScreenPlayer })));
 
 export const LAST_ROUTE_KEY = 'bitchord:last-route';
+const PREVIEW_PLAYER_HASH = '#preview-now-playing';
+const PREVIEW_ARTWORK_SVG =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 600'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%232e2524'/%3E%3Cstop offset='55%25' stop-color='%2343292d'/%3E%3Cstop offset='100%25' stop-color='%23181719'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='600' height='600' fill='url(%23g)'/%3E%3Ccircle cx='300' cy='260' r='132' fill='%23fb5971' fill-opacity='0.22'/%3E%3Ccircle cx='300' cy='260' r='74' fill='%23fa3f57' fill-opacity='0.34'/%3E%3C/svg%3E";
 
 export function AppShell() {
   useKeyboardShortcuts();
@@ -48,6 +52,49 @@ export function AppShell() {
     if (desktop) {
       void useSources.getState().loadFromBackend().catch(() => {});
     }
+  }, []);
+  useEffect(() => {
+    const syncPlayerPreview = () => {
+      if (window.location.hash !== PREVIEW_PLAYER_HASH) return;
+      const state = usePlayer.getState();
+      if (!state.nowPlaying) {
+        usePlayer.setState({
+          nowPlaying: {
+            videoId: 'preview-tapi',
+            title: 'Tapi',
+            artist: 'Perunggu',
+            artworkUrl: PREVIEW_ARTWORK_SVG,
+            durationSec: 268,
+            streamInfo: null,
+            stream: null,
+          },
+          queue: [
+            {
+              entryId: 'preview-tapi-entry',
+              tier: 'context',
+              track: {
+                videoId: 'preview-tapi',
+                title: 'Tapi',
+                artists: [{ name: 'Perunggu', id: null }],
+                album: { name: 'Memorandum', id: null },
+                durationSec: 268,
+                explicit: false,
+                thumbnail: PREVIEW_ARTWORK_SVG,
+                index: 1,
+                plays: null,
+              },
+              source: { type: 'search', title: 'Search' },
+            },
+          ],
+          index: 0,
+          status: 'paused',
+        });
+      }
+      useUi.getState().setFullScreen(true);
+    };
+    syncPlayerPreview();
+    window.addEventListener('hashchange', syncPlayerPreview);
+    return () => window.removeEventListener('hashchange', syncPlayerPreview);
   }, []);
   useEffect(() => {
     resumeSession();
@@ -70,7 +117,15 @@ export function AppShell() {
     if (fullScreen) setFullScreenMounted(true);
   }, [fullScreen]);
   const handleFullScreenExited = useCallback(() => {
-    if (!useUi.getState().fullScreen) setFullScreenMounted(false);
+    if (!useUi.getState().fullScreen) {
+      setFullScreenMounted(false);
+      if (typeof window !== 'undefined' && window.location.hash === PREVIEW_PLAYER_HASH) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      if (usePlayer.getState().nowPlaying?.videoId === 'preview-tapi') {
+        usePlayer.setState({ nowPlaying: null, queue: [], index: -1, status: 'idle' });
+      }
+    }
   }, []);
 
   let banner = null;
@@ -155,7 +210,7 @@ export function AppShell() {
       <ShortcutsModal />
       {mobileApp ? <MobilePairDesktopModal /> : <QuickSignInModal />}
       {desktopShell && <DesktopPairMobileModal />}
-      {desktopShell && <UpdateBannerAndGate />}
+      {(desktopShell || mobileApp) && <UpdateBannerAndGate />}
     </div>
   );
 }

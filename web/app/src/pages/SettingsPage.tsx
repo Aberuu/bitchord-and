@@ -211,7 +211,7 @@ export default function SettingsPage() {
         title: 'Appearance',
         subtitle: desktopShell
           ? 'Light / Dark theme, Match Windows, tray behavior, Stats for Nerds, updates, About'
-          : 'Light / Dark theme, Match System, Stats for Nerds, About',
+          : 'Light / Dark theme, Match System, Stats for Nerds, updates, About',
         keywords: 'theme dark light appearance system tray minimize close exit nerd stats updates about credits developer github',
         to: '/settings/appearance',
       },

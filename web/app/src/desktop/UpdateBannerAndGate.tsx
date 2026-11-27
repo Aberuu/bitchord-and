@@ -2,16 +2,54 @@ import { ArrowRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   desktopApi,
+  isMobileAppBuild,
   isTauriDesktop,
+  isTauriMobile,
   type UpdateCheckResult,
   type UpdateDownloadProgress,
   type UpdaterPrefs,
 } from '@/desktop/tauriBridge';
 import { ReleaseNotesMarkdown } from '@/desktop/ReleaseNotesMarkdown';
+import { openExternalUrl } from '@/desktop/watermark';
 import { useUi } from '@/state/ui';
 
 export const UPDATE_RESULT_EVENT = 'bitchord:update-result';
 const PREVIEW_HASH = '#preview-software-update';
+
+function extractUpdateError(err: unknown): string {
+  if (err instanceof Error && err.message.trim()) return err.message.trim();
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  if (err && typeof err === 'object') {
+    const record = err as Record<string, unknown>;
+    for (const key of ['message', 'errorMessage', 'error', 'reason']) {
+      const value = record[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+  }
+  return 'Could not open the update download link.';
+}
+
+const MOBILE_PREVIEW_RESULT: UpdateCheckResult = {
+  status: 'available',
+  currentVersion: '1.5.1',
+  latestVersion: '1.5.2',
+  majorPatchLag: 0,
+  maxMajorPatchLag: 3,
+  mandatory: false,
+  releaseUrl: 'https://github.com/Aberuu/bitchord-and/releases/tag/v1.5.2',
+  installerUrl:
+    'https://github.com/Aberuu/bitchord-and/releases/download/v1.5.2/BitChord-v1.5.2-android-arm64.apk',
+  installerSha256: null,
+  installerFileName: 'BitChord-v1.5.2-android-arm64.apk',
+  downloadedPath: null,
+  notes: [
+    '### BitChord Mobile v1.5.2',
+    '',
+    '- **App Icon**: Adaptive Android launcher icon built from the original BitChord mark.',
+    '- **Patch Notifications**: Automatic release checks and one-tap APK downloads from Aberuu/bitchord-and.',
+    '- **Full-Screen Player**: Cleaner mobile player layout with swipe-down dismiss and streamlined lyrics.',
+  ].join('\n'),
+};
 
 const PREVIEW_RESULT: UpdateCheckResult = {
   status: 'available',
@@ -66,6 +104,7 @@ export function UpdateBannerAndGate({
   forceDesktop = false,
 }: UpdateBannerAndGateProps) {
   const desktop = forceDesktop || isTauriDesktop();
+  const mobileMode = !forceDesktop && (isTauriMobile() || isMobileAppBuild);
   const modalOpen = useUi((s) => s.updateModalOpen);
   const setModalOpen = useUi((s) => s.setUpdateModalOpen);
   const setHasPendingUpdate = useUi((s) => s.setHasPendingUpdate);
@@ -74,7 +113,12 @@ export function UpdateBannerAndGate({
     () => typeof window !== 'undefined' && window.location.hash === PREVIEW_HASH,
   );
   const [result, setResult] = useState<UpdateCheckResult | null>(
-    initialResult ?? (typeof window !== 'undefined' && window.location.hash === PREVIEW_HASH ? PREVIEW_RESULT : null),
+    initialResult ??
+      (typeof window !== 'undefined' && window.location.hash === PREVIEW_HASH
+        ? mobileMode
+          ? MOBILE_PREVIEW_RESULT
+          : PREVIEW_RESULT
+        : null),
   );
   const [prefs, setPrefs] = useState<UpdaterPrefs | null>(initialPrefs);
   const [downloading, setDownloading] = useState(false);
@@ -114,14 +158,14 @@ export function UpdateBannerAndGate({
       const active = window.location.hash === PREVIEW_HASH;
       setPreviewMode(active);
       if (active) {
-        setResult(PREVIEW_RESULT);
+        setResult(mobileMode ? MOBILE_PREVIEW_RESULT : PREVIEW_RESULT);
         setModalOpen(true);
       }
     };
     syncHash();
     window.addEventListener('hashchange', syncHash);
     return () => window.removeEventListener('hashchange', syncHash);
-  }, [setModalOpen]);
+  }, [mobileMode, setModalOpen]);
 
   useEffect(() => {
     useUi.getState().setMandatoryUpdateLocked(mandatory);
@@ -213,6 +257,23 @@ export function UpdateBannerAndGate({
       }
     },
     [previewMode, downloadedPath, applyUpdate],
+  );
+
+  const openMobileUpdateUrl = useCallback(
+    async (url: string | null) => {
+      if (!url) return;
+      if (previewMode) {
+        setError('Preview mode: opening APK download runs inside BitChord Mobile.');
+        return;
+      }
+      setError(null);
+      try {
+        await openExternalUrl(url);
+      } catch (err) {
+        setError(extractUpdateError(err));
+      }
+    },
+    [previewMode],
   );
 
   const runCheck = useCallback(async () => {
@@ -328,7 +389,7 @@ export function UpdateBannerAndGate({
 
   return (
     <div
-      className="fixed inset-0 z-[calc(var(--z-modal)+10)] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[calc(var(--z-modal)+10)] flex items-center justify-center bg-black/40 p-4 pb-[calc(16px+var(--safe-bottom))] backdrop-blur-xs"
       role={mandatory ? 'alertdialog' : 'dialog'}
       aria-modal="true"
       aria-labelledby="software-update-title"
@@ -368,9 +429,9 @@ export function UpdateBannerAndGate({
 
           {showProgressBar && (
             <div className="mt-3" aria-live="polite">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-primary/15">
+              <div className="h-1.5 w-full overflow-hidden rounded-[999px] bg-primary/15">
                 <div
-                  className={`h-full rounded-full transition-[width] duration-150 ${
+                  className={`h-full rounded-[999px] transition-[width] duration-150 ${
                     error ? 'bg-red' : 'bg-key'
                   } ${
                     (downloading && pct === null) || applying || progress?.phase === 'verifying'
@@ -429,6 +490,40 @@ export function UpdateBannerAndGate({
                 Hide &amp; Continue in Background
               </button>
             )
+          ) : mobileMode ? (
+            <>
+              {result.installerUrl ? (
+                <button
+                  type="button"
+                  onClick={() => void openMobileUpdateUrl(result.installerUrl)}
+                  className="flex min-h-[48px] w-full items-center justify-center text-[15px] font-semibold text-key transition-colors hover:bg-primary/6 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-key"
+                >
+                  Download APK
+                </button>
+              ) : null}
+              {result.releaseUrl && (
+                <button
+                  type="button"
+                  onClick={() => void openMobileUpdateUrl(result.releaseUrl)}
+                  className={`flex min-h-[48px] w-full items-center justify-center transition-colors hover:bg-primary/6 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-key ${
+                    result.installerUrl
+                      ? 'border-t border-(--labelDivider) text-[15px] font-normal text-primary/90'
+                      : 'text-[15px] font-semibold text-key'
+                  }`}
+                >
+                  Open Releases Page
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={mandatory ? () => void desktopApi.exitApp() : dismissLater}
+                className={`flex min-h-[48px] w-full items-center justify-center border-t border-(--labelDivider) text-[15px] font-normal transition-colors hover:bg-primary/6 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-key ${
+                  mandatory ? 'text-red' : 'text-secondary hover:text-primary'
+                }`}
+              >
+                {mandatory ? 'Exit BitChord' : 'Remind Me Later'}
+              </button>
+            </>
           ) : error ? (
             <>
               {result.installerUrl && (
