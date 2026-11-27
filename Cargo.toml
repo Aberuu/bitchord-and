@@ -10,6 +10,9 @@ members = [
     "crates/core-stats",
     "src-tauri",
 ]
+exclude = [
+    "crates/tauri-plugin-barcode-scanner",
+]
 
 [workspace.package]
 version = "1.5.1"
