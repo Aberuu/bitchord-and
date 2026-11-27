@@ -12,7 +12,7 @@ on:
       build_mode:
         description: 'APK build variant'
         required: true
-        default: 'debug'
+        default: 'release'
         type: choice
         options:
           - debug
@@ -36,7 +36,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12.11.2
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -46,12 +46,15 @@ jobs:
 
       - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
-      - name: Install Android Platform & NDK 27
+      - name: Install Android Platform, Build-Tools & NDK 27
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+          sdkmanager "platforms;android-34" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
       - name: Setup Rust toolchain with Android targets
         uses: dtolnay/rust-toolchain@stable
@@ -102,24 +105,103 @@ jobs:
           manifest_path.write_text(text, encoding="utf-8")
           PY
 
+      - name: Determine APK build mode
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            MODE="release"
+          elif [ -n "${{ github.event.inputs.build_mode }}" ]; then
+            MODE="${{ github.event.inputs.build_mode }}"
+          else
+            MODE="debug"
+          fi
+          echo "BUILD_MODE=$MODE" >> "$GITHUB_ENV"
+
       - name: Build Android APK
         run: |
-          MODE="${{ github.event.inputs.build_mode || 'debug' }}"
-          if [ "$MODE" = "release" ]; then
+          if [ "$BUILD_MODE" = "release" ]; then
             cargo tauri android build --apk --target aarch64
           else
             cargo tauri android build --debug --apk --target aarch64
           fi
 
+      - name: Sign unsigned release APK if needed
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          while IFS= read -r -d '' apk; do
+            signed="${apk/-unsigned.apk/-signed.apk}"
+            "$ZIPALIGN" -f -p 4 "$apk" "${apk}.aligned"
+            if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+              echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/release.jks
+              "$APKSIGNER" sign \
+                --ks /tmp/release.jks \
+                --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+                --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+                --key-pass "pass:${ANDROID_KEY_PASSWORD}" \
+                --out "$signed" "${apk}.aligned"
+              rm -f /tmp/release.jks
+            else
+              rm -f /tmp/bitchord-fallback.jks
+              keytool -genkeypair -v -keystore /tmp/bitchord-fallback.jks \
+                -alias bitchord -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass bitchord-mobile -keypass bitchord-mobile \
+                -dname "CN=BitChord Mobile, OU=Android, O=BitChord, L=Internet, S=ID, C=ID"
+              "$APKSIGNER" sign \
+                --ks /tmp/bitchord-fallback.jks \
+                --ks-pass "pass:bitchord-mobile" \
+                --ks-key-alias bitchord \
+                --key-pass "pass:bitchord-mobile" \
+                --out "$signed" "${apk}.aligned"
+              rm -f /tmp/bitchord-fallback.jks
+            fi
+            rm -f "$apk" "${apk}.aligned" "${signed}.idsig"
+          done < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*-unsigned.apk" -print0)
+
       - name: Collect APK artifacts & checksums
         run: |
           mkdir -p release-assets
-          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -exec cp {} release-assets/ \;
+          VER=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          TAG_OR_VER="${GITHUB_REF_NAME:-v${VER}}"
+          if [[ "$TAG_OR_VER" != v* && "$TAG_OR_VER" != mobile-v* ]]; then
+            TAG_OR_VER="v${VER}"
+          fi
+          mapfile -d '' APKS < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -print0)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "No APK files found in src-tauri/gen/android/app/build/outputs/apk"
+            exit 1
+          fi
+          if [ "${#APKS[@]}" -eq 1 ]; then
+            if [ "$BUILD_MODE" = "release" ]; then
+              cp "${APKS[0]}" "release-assets/BitChord-${TAG_OR_VER}-android-arm64.apk"
+            else
+              cp "${APKS[0]}" "release-assets/BitChord-${TAG_OR_VER}-android-arm64-debug.apk"
+            fi
+          else
+            for apk in "${APKS[@]}"; do
+              cp "$apk" "release-assets/$(basename "$apk")"
+            done
+          fi
           ls -la release-assets
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bitchord-android-apk
+          name: bitchord-android-apk-${{ env.BUILD_MODE }}
           path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "BitChord Mobile ${{ github.ref_name }}"
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*.apk
+            release-assets/SHA256SUMS.txt
